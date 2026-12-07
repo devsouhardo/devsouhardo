@@ -1,16 +1,19 @@
-"""Render the profile README's cards (hero, publications) in sou-hardo.com's design language.
+"""Render the profile README's cards (hero, publications, activity) in sou-hardo.com's design language.
 
 Black page, white ink, warm-grey muted text, hairline border, one violet accent,
 Helvetica for text and JetBrains Mono for small labels. A dithered wave drifts
 across the top: GitHub strips scripts from SVGs, so its frames are pre-drawn
 and cross-faded with CSS.
 
-    python3 scripts/build_svgs.py
+    GH_TOKEN=... python3 scripts/build_svgs.py   # activity card needs a token; others don't
 """
 
 import base64
+import json
 import math
+import os
 import re
+import urllib.request
 from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
@@ -158,7 +161,7 @@ def brain(ox, oy, cell=5, cols=58, rows=44):
 def publications():
     """Every paper as a chip, one row per year, with the brain on the right."""
     w, pad, fs, chip_h, gap, x0, brain_w = 1200, 48, 17, 40, 10, 190, 300
-    body, y, n = [], 118, 0
+    body, y = [], 118
     for year, papers in PAPERS_BY_YEAR:
         out = sum(isinstance(p, str) for p in papers)
         body.append(f'<line x1="{pad}" y1="{y}" x2="{w - pad - brain_w + 20}" y2="{y}" stroke="{LINE}"/>'
@@ -172,20 +175,17 @@ def publications():
             if cx + cw > w - pad - brain_w:
                 cx, cy = x0, cy + chip_h + gap
             look = (f'fill="none" stroke="{WAVE_DRIP}" stroke-dasharray="4 3"', WAVE_DRIP) if pending else (f'fill="#131217" stroke="{LINE}"', "#c9c6d3")
-            body.append(f'<g class="pop" style="animation-delay:{.25 + n * .07:.2f}s">'
+            body.append(f'<g>'
                         f'<rect x="{cx + .5}" y="{cy + .5}" width="{cw - 1:.1f}" height="{chip_h - 1}" rx="6" {look[0]}/>'
                         f'<text x="{cx + 16}" y="{cy + 26}" class="m" font-size="{fs}" fill="{look[1]}">{t(name)}</text></g>')
             cx += cw + gap
-            n += 1
         y = max(y + 92, cy + chip_h + 24)
     h = y + 30
-    style = (f"<style>.m{{font-family:{MONO}}}"
+    style = (f"<style>.s{{font-family:{SANS}}}.m{{font-family:{MONO}}}"
              ".gl{opacity:.35;animation:gl 5s ease-in-out infinite}@keyframes gl{0%,100%{opacity:.35}50%{opacity:1}}"
              ".sp{opacity:0;animation:sp 6s ease-in-out infinite}@keyframes sp{0%,80%,100%{opacity:0}88%{opacity:1}}"
-             ".pop{animation:pop .6s cubic-bezier(.22,1,.36,1) backwards}"
-             "@keyframes pop{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}"
-             "@media (prefers-reduced-motion:reduce){.pop,.gl,.sp{animation:none}.gl{opacity:1}}</style>")
-    head = (f'<text x="{pad}" y="72" class="m" font-size="14" letter-spacing="2.4" fill="{MUTED}">PUBLICATIONS</text>'
+             "@media (prefers-reduced-motion:reduce){.gl,.sp{animation:none}.gl{opacity:1}}</style>")
+    head = (f'<text x="{pad}" y="74" class="s" font-size="26" font-weight="700" fill="{FG}">Publications</text>'
             f'<text x="{w - pad}" y="74" class="m" font-size="18" fill="{MUTED}" text-anchor="end">'
             f'<tspan fill="{FG}" font-weight="700">{CITATIONS}</tspan> citations · h-index '
             f'<tspan fill="{FG}" font-weight="700">{H_INDEX}</tspan></text>')
@@ -193,6 +193,122 @@ def publications():
             f'aria-label="Publications by year. {CITATIONS} citations, h-index {H_INDEX}.">{style}'
             f'<rect width="{w}" height="{h}" rx="14" fill="{BG}"/>{head}{"".join(body)}{brain(w - pad - 290, 172)}'
             f'<rect x=".5" y=".5" width="{w - 1}" height="{h - 1}" rx="13.5" fill="none" stroke="{LINE}"/></svg>\n')
+
+
+def gql(query):
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    if not token:
+        return None
+    req = urllib.request.Request(
+        "https://api.github.com/graphql",
+        data=json.dumps({"query": query}).encode(),
+        headers={"Authorization": f"bearer {token}", "Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.load(r).get("data")
+
+
+def activity_data():
+    data = gql(
+        "{viewer{repositories(first:100,ownerAffiliations:[OWNER,COLLABORATOR,ORGANIZATION_MEMBER],isFork:false)"
+        "{nodes{languages(first:10,orderBy:{field:SIZE,direction:DESC}){edges{size node{name color}}}}} "
+        "contributionsCollection{totalCommitContributions totalPullRequestContributions totalIssueContributions "
+        "restrictedContributionsCount contributionCalendar{totalContributions weeks{contributionDays{date contributionCount}}}}}}"
+    )
+    if not data:
+        return None
+    v, langs = data["viewer"], {}
+    c = v["contributionsCollection"]
+    for r in v["repositories"]["nodes"]:
+        for e in r["languages"]["edges"]:
+            langs.setdefault(e["node"]["name"], [0, e["node"]["color"] or MUTED])[0] += e["size"]
+    total = sum(x[0] for x in langs.values()) or 1
+    return {
+        "total": c["contributionCalendar"]["totalContributions"],
+        "commits": c["totalCommitContributions"] + c["restrictedContributionsCount"],
+        "prs": c["totalPullRequestContributions"],
+        "issues": c["totalIssueContributions"],
+        "days": [d for w in c["contributionCalendar"]["weeks"] for d in w["contributionDays"]],
+        "langs": [(n, sz / total * 100, col) for n, (sz, col) in sorted(langs.items(), key=lambda kv: -kv[1][0])[:8]],
+    }
+
+
+def activity(a):
+    """Contributions as a dithered terrain (one column per week, smoothed), stats on top, languages below."""
+    w, pad, base, max_h, cell = 1200, 48, 360, 150, 6
+    days = a["days"]
+    weeks = [sum(d["contributionCount"] for d in days[i:i + 7]) for i in range(0, len(days), 7)]
+    peak = max(weeks) or 1
+    cols = (w - 2 * pad) // cell
+    deep, edge, crest = [], [], []
+    for gx in range(cols):
+        wi = gx / (cols - 1) * (len(weeks) - 1)
+        i, f = int(wi), wi - int(wi)
+        v = (weeks[i] * (1 - f) + weeks[min(i + 1, len(weeks) - 1)] * f) / peak
+        h = max(.03, v ** .55) * max_h
+        gy = 0
+        while gy * cell <= h:
+            top = gy * cell > h - cell * 2
+            density = .25 + .75 * (gy * cell / h)
+            if top or density > (BAYER[gy % 4][gx % 4] + .5) / 16:
+                (crest if top and v > .85 else edge if top else deep).append(
+                    f"M{pad + gx * cell} {base - gy * cell - cell + 1}h{cell - 1}v{cell - 1}h-{cell - 1}z")
+            gy += 1
+    terrain = (f'<g class="rise"><path d="{"".join(deep)}" fill="{WAVE_DEEP}"/>'
+               f'<path d="{"".join(edge)}" fill="{ACCENT}"/><path d="{"".join(crest)}" fill="{WAVE_DRIP}"/></g>')
+
+    first = datetime.strptime(days[0]["date"], "%Y-%m-%d")
+    ticks = ""
+    for k in range(5):
+        m = (first.month - 1 + k * 3) % 12
+        x = pad + (w - 2 * pad) * k / 4
+        anchor = ' text-anchor="end"' if k == 4 else ""
+        ticks += f'<text x="{x:.0f}" y="{base + 26}" class="m" font-size="12" fill="{MUTED}"{anchor}>{datetime(2000, m + 1, 1):%b}</text>'
+
+    stats = "".join(
+        f'<text x="{470 + i * 230}" y="140" class="s" font-size="36" font-weight="700" fill="{FG}">{n:,}</text>'
+        f'<text x="{470 + i * 230}" y="170" class="s" font-size="16" fill="{MUTED}">{label}</text>'
+        for i, (n, label) in enumerate([(a["commits"], "commits"), (a["prs"], "pull requests"), (a["issues"], "issues")])
+    )
+
+    ly, bw, lc = base + 60, w - 2 * pad, 6
+    langs = a["langs"]
+    share = sum(p for _, p, _ in langs) or 1
+    bar, lx, cum = [], pad, 0
+    for i, (_, p, col) in enumerate(langs):
+        cum += p
+        end = pad + bw * cum / share
+        n = max(2, int((end - lx - (6 if i < len(langs) - 1 else 0)) // lc))
+        bar.append(f'<path d="{"".join(f"M{lx + x * lc} {ly + 32 + y * lc}h{lc - 1}v{lc - 1}h-{lc - 1}z" for x in range(n) for y in range(4))}" fill="{col}"/>')
+        lx += n * lc + 6
+    legend = ""
+    for i, (name, p, col) in enumerate(langs):
+        cw = bw / 4
+        cx, cy = pad + (i % 4) * cw, ly + 96 + (i // 4) * 40
+        legend += (f'<rect x="{cx:.0f}" y="{cy - 13}" width="13" height="13" rx="2" fill="{col}"/>'
+                   f'<text x="{cx + 24:.0f}" y="{cy}" class="s" font-size="18" font-weight="700" fill="{FG}">{t(name)}</text>'
+                   f'<text x="{cx + cw - 28:.0f}" y="{cy}" class="m" font-size="15" fill="#c9c6d3" text-anchor="end">{p:.1f}%</text>'
+                   f'<line x1="{cx:.0f}" y1="{cy + 14}" x2="{cx + cw - 28:.0f}" y2="{cy + 14}" stroke="#1d1c1b"/>')
+    h = ly + 96 + ((len(langs) + 3) // 4) * 40 + 20
+
+    style = (f"<style>.s{{font-family:{SANS}}}.m{{font-family:{MONO}}}"
+             ".rise{transform-box:fill-box;transform-origin:bottom;animation:rise 1.4s cubic-bezier(.22,1,.36,1) both}"
+             "@keyframes rise{from{transform:scaleY(0)}to{transform:none}}"
+             "@media (prefers-reduced-motion:reduce){.rise{animation:none}}</style>")
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" '
+        f'aria-label="GitHub, last 12 months: {a["total"]:,} contributions, {a["commits"]:,} commits, {a["prs"]:,} pull requests, '
+        f'{a["issues"]:,} issues. Languages: {t(", ".join(f"{n} {p:.1f}%" for n, p, _ in langs))}.">{style}'
+        f'<rect width="{w}" height="{h}" rx="14" fill="{BG}"/>'
+        f'<text x="{pad}" y="68" class="s" font-size="22" font-weight="700" fill="{FG}">GitHub, last 12 months</text>'
+        f'<text x="{pad}" y="140" class="s" font-size="64" font-weight="700" fill="{FG}">{a["total"]:,}</text>'
+        f'<text x="{pad}" y="172" class="s" font-size="16" fill="{MUTED}">contributions</text>{stats}{terrain}'
+        f'<line x1="{pad}" y1="{base + 1}" x2="{w - pad}" y2="{base + 1}" stroke="{LINE}"/>{ticks}'
+        f'<line x1="{pad}" y1="{ly - 20}" x2="{w - pad}" y2="{ly - 20}" stroke="{LINE}"/>'
+        f'<text x="{pad}" y="{ly + 14}" class="s" font-size="18" font-weight="700" fill="{FG}">Languages</text>'
+        f'{"".join(bar)}{legend}'
+        f'<rect x=".5" y=".5" width="{w - 1}" height="{h - 1}" rx="13.5" fill="none" stroke="{LINE}"/></svg>\n'
+    )
 
 
 def bust_cache():
@@ -205,7 +321,13 @@ def bust_cache():
 def main():
     OUT.mkdir(exist_ok=True)
     changed = []
-    for name, content in {"header.svg": header(), "publications.svg": publications()}.items():
+    cards = {"header.svg": header(), "publications.svg": publications()}
+    a = activity_data()
+    if a:
+        cards["activity.svg"] = activity(a)
+    else:
+        print("no GH_TOKEN: keeping the existing activity.svg")
+    for name, content in cards.items():
         path = OUT / name
         if not path.exists() or path.read_text() != content:
             path.write_text(content)
