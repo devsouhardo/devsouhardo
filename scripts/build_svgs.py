@@ -202,11 +202,14 @@ def publications_tile(oy):
                     + text(f"{cx + 12:.1f}", cy + 21, fs, t(name), look[1], "m"))
         cx += cw + gap
     y = cy + chip_h
+    halo = ' text-anchor="middle" stroke="{}" stroke-width="{}" paint-order="stroke" stroke-linejoin="round"'
     head = (bold(pad, oy + 50, 24, "Publications")
-            + text(w - pad, oy + 50, 16, f'{PAPERS_BY_YEAR[0][0]}–{PAPERS_BY_YEAR[-1][0][2:]} · <tspan fill="{FG}" font-weight="700">{CITATIONS}</tspan> citations · h-index '
+            + text(w - pad, oy + 50, 16, f'{PAPERS_BY_YEAR[0][0]}–{PAPERS_BY_YEAR[-1][0][2:]} · h-index '
                    f'<tspan fill="{FG}" font-weight="700">{H_INDEX}</tspan>', MUTED, "m", ' text-anchor="end"'))
+    cites = (bold(pad + 82, oy + 162, 72, CITATIONS, FG, halo.format(BG, 10))  # the count sits on the brain
+             + text(pad + 82, oy + 188, 16, "citations", FG, "s", halo.format(BG, 6)))
     assert y + 28 <= oy + PUBS_H, f"publications overflow: {y + 28 - oy} > {PUBS_H}"
-    return frame(w, PUBS_H, 0, oy) + head + "".join(body) + brain(pad - 4, oy + 76, cell=3)
+    return frame(w, PUBS_H, 0, oy) + head + "".join(body) + brain(pad - 4, oy + 76, cell=3) + cites
 
 
 # --- activity tile --------------------------------------------------------------
