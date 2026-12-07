@@ -88,8 +88,7 @@ def header():
         f"<style>.s{{font-family:{SANS}}}.m{{font-family:{MONO}}}"
         f".fr{{opacity:0;animation:fr {LOOP}s linear infinite}}"
         f"@keyframes fr{{0%{{opacity:0}}{100 / FRAMES:.4f}%{{opacity:1}}{200 / FRAMES:.4f}%,100%{{opacity:0}}}}"
-        ".cur{animation:bl 1.1s step-end infinite}@keyframes bl{50%{opacity:0}}"
-        "@media (prefers-reduced-motion:reduce){.fr,.cur{animation:none}.fr:first-child{opacity:1}}</style>"
+        "@media (prefers-reduced-motion:reduce){.fr{animation:none}.fr:first-child{opacity:1}}</style>"
     )
     orgs = "".join(
         f'<rect x="40" y="{303 + i * 30}" width="9" height="9" fill="{ACCENT}"/>'
@@ -104,8 +103,7 @@ def header():
         f'<rect width="{W}" height="{H}" rx="14" fill="{BG}"/>'
         f'<g>{"".join(frames)}</g>'
         f'<text x="40" y="232" class="s" font-size="48" font-weight="700" fill="{FG}">@devsouhardo</text>'
-        f'<text x="40" y="270" class="s" font-size="20" fill="{MUTED}">AI researcher &amp; engineer, Dhaka'
-        f'<tspan class="cur" fill="{ACCENT}"> ▍</tspan></text>'
+        f'<text x="40" y="270" class="s" font-size="20" fill="{MUTED}">AI researcher &amp; engineer, Dhaka</text>'
         f"{orgs}"
         f'<image href="{mascot}" x="920" y="120" width="240" height="240" style="image-rendering:pixelated"/>'
         f'<rect x=".5" y=".5" width="{W - 1}" height="{H - 1}" rx="13.5" fill="none" stroke="{LINE}"/>'
