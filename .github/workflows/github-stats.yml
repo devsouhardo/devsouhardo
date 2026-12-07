@@ -15,8 +15,12 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      # STATS_TOKEN must be a classic PAT with the `repo` and `read:org` scopes so
+      # the activity card counts private and org repositories.
       - name: Render profile SVGs
         run: python3 scripts/build_svgs.py
+        env:
+          GH_TOKEN: ${{ secrets.STATS_TOKEN }}
 
       - name: Commit SVGs
         run: |
