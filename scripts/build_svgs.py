@@ -32,7 +32,7 @@ BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
 
 # Layout, in SVG units. On GitHub the two images get widths in the same ratio.
 HERO_W, PANEL_W, GAP, R = 400, 788, 12, 14
-PUBS_H, ACT_H = 420, 480
+PUBS_H, ACT_H = 264, 530
 H = PUBS_H + GAP + ACT_H  # shared height of both images
 WAVE_CELL, WAVE_ROWS, FRAMES, LOOP = 8, 32, 30, 9.0
 
@@ -186,30 +186,27 @@ def brain(ox, oy, cell=4, cols=58, rows=44):
 
 
 def publications_tile(oy):
-    """Every paper as a chip, one row per year, with the brain on the right."""
-    w, pad, fs, chip_h, gap, x0 = PANEL_W, 28, 17, 38, 8, 112
-    right = w - pad - 176  # chips wrap before the brain column
-    body, y = [], oy + 72
-    for year, papers in PAPERS_BY_YEAR:
-        body.append(f'<line x1="{pad}" y1="{y}" x2="{right}" y2="{y}" stroke="{RULE}"/>'
-                    + text(pad, y + 38, 24, year, FG, "m", ' font-weight="700"'))
-        cx, cy = x0, y + 14
-        for p in papers:
-            pending = not isinstance(p, str)
-            name = " · ".join(p) if pending else p
-            cw = len(name) * fs * .6 + 26
-            if cx + cw > right:
-                cx, cy = x0, cy + chip_h + gap
-            look = (f'fill="none" stroke="{WAVE_DRIP}" stroke-dasharray="4 3"', WAVE_DRIP) if pending else (f'fill="{CHIP_BG}" stroke="{LINE}"', CHIP_FG)
-            body.append(f'<rect x="{cx + .5:.1f}" y="{cy + .5}" width="{cw - 1:.1f}" height="{chip_h - 1}" rx="5" {look[0]}/>'
-                        + text(f"{cx + 13:.1f}", cy + 25, fs, t(name), look[1], "m"))
-            cx += cw + gap
-        y = cy + chip_h + 14
-    head = (bold(pad, oy + 46, 26, "Publications")
-            + text(w - pad, oy + 46, 18, f'<tspan fill="{FG}" font-weight="700">{CITATIONS}</tspan> citations · h-index '
+    """Compact: the brain on the left, every paper as a chip flowing on the right, newest first."""
+    w, pad, fs, chip_h, gap, row_gap = PANEL_W, 36, 14, 32, 8, 10
+    x0, right = pad + 196, w - pad
+    body, cx, cy = [], x0, oy + 78
+    for p in (p for _, papers in reversed(PAPERS_BY_YEAR) for p in papers):  # newest first
+        pending = not isinstance(p, str)
+        name = " · ".join(p) if pending else p
+        cw = len(name) * fs * .6 + 24
+        if cx + cw > right:
+            cx, cy = x0, cy + chip_h + row_gap
+        look = ((f'fill="none" stroke="{WAVE_DRIP}" stroke-dasharray="4 3"', WAVE_DRIP) if pending
+                else (f'fill="{CHIP_BG}" stroke="{LINE}"', CHIP_FG))
+        body.append(f'<rect x="{cx + .5:.1f}" y="{cy + .5}" width="{cw - 1:.1f}" height="{chip_h - 1}" rx="6" {look[0]}/>'
+                    + text(f"{cx + 12:.1f}", cy + 21, fs, t(name), look[1], "m"))
+        cx += cw + gap
+    y = cy + chip_h
+    head = (bold(pad, oy + 50, 24, "Publications")
+            + text(w - pad, oy + 50, 16, f'{PAPERS_BY_YEAR[0][0]}–{PAPERS_BY_YEAR[-1][0][2:]} · <tspan fill="{FG}" font-weight="700">{CITATIONS}</tspan> citations · h-index '
                    f'<tspan fill="{FG}" font-weight="700">{H_INDEX}</tspan>', MUTED, "m", ' text-anchor="end"'))
-    assert y + 12 <= oy + PUBS_H, f"publications overflow: {y + 12 - oy} > {PUBS_H}"
-    return frame(w, PUBS_H, 0, oy) + head + "".join(body) + brain(w - pad - 168, oy + 110, cell=3)
+    assert y + 28 <= oy + PUBS_H, f"publications overflow: {y + 28 - oy} > {PUBS_H}"
+    return frame(w, PUBS_H, 0, oy) + head + "".join(body) + brain(pad - 4, oy + 76, cell=3)
 
 
 # --- activity tile --------------------------------------------------------------
@@ -273,43 +270,43 @@ def terrain(days, x, base, width, max_h, cell=5):
 
 
 def activity_tile(a, oy):
-    w, pad = PANEL_W, 28
+    w, pad = PANEL_W, 36
     days, langs = a["days"], a["langs"]
     stats = "".join(
-        bold(300 + i * 160, oy + 112, 36, f"{n:,}") + text(300 + i * 160, oy + 140, 17, label, MUTED)
+        bold(330 + i * 150, oy + 120, 30, f"{n:,}") + text(330 + i * 150, oy + 146, 15, label, MUTED)
         for i, (n, label) in enumerate([(a["commits"], "commits"), (a["prs"], "pull requests"), (a["issues"], "issues")])
     )
-    base = oy + 268
+    base = oy + 286
     first = datetime.strptime(days[0]["date"], "%Y-%m-%d")
     ticks = "".join(
-        text(f"{pad + (w - 2 * pad) * k / 4:.0f}", base + 24, 15, f"{datetime(2000, (first.month - 1 + k * 3) % 12 + 1, 1):%b}",
+        text(f"{pad + (w - 2 * pad) * k / 4:.0f}", base + 24, 13, f"{datetime(2000, (first.month - 1 + k * 3) % 12 + 1, 1):%b}",
              MUTED, "m", ' text-anchor="end"' if k == 4 else "")
         for k in range(5)
     )
-    ly = base + 84  # languages row: heading and bar share a line
-    bar_x, bar_w, lc = pad + 140, w - 2 * pad - 140, 6
+    ly = base + 96  # languages row: heading and bar share a line
+    bar_x, bar_w, lc = pad + 130, w - 2 * pad - 130, 5
     share = sum(p for _, p, _ in langs) or 1
     bar, lx, cum = [], bar_x, 0
     for i, (_, p, col) in enumerate(langs):
         cum += p
         last = i == len(langs) - 1
         n = int((bar_x + bar_w - lx + 1) // lc) if last else max(2, int((bar_x + bar_w * cum / share - lx - 5) // lc))
-        bar.append(f'<path d="{"".join(px(lx + k * lc, ly - 17 + r * lc, lc - 1) for k in range(n) for r in range(3))}" fill="{col}"/>')
+        bar.append(f'<path d="{"".join(px(lx + k * lc, ly - 14 + r * lc, lc - 1) for k in range(n) for r in range(3))}" fill="{col}"/>')
         lx += n * lc + 5
     cw = (w - 2 * pad) / 3
     legend = "".join(
-        f'<rect x="{pad + (i % 3) * cw:.0f}" y="{ly + 28 + (i // 3) * 34}" width="12" height="12" rx="2" fill="{col}"/>'
-        + bold(f"{pad + (i % 3) * cw + 20:.0f}", ly + 40 + (i // 3) * 34, 17, t(name))
-        + text(f"{pad + (i % 3) * cw + cw - 24:.0f}", ly + 40 + (i // 3) * 34, 16, f"{p:.1f}%", CHIP_FG, "m", ' text-anchor="end"')
+        f'<rect x="{pad + (i % 3) * cw:.0f}" y="{ly + 40 + (i // 3) * 34}" width="10" height="10" rx="2" fill="{col}"/>'
+        + text(f"{pad + (i % 3) * cw + 18:.0f}", ly + 50 + (i // 3) * 34, 15,
+               f'{t(name)} <tspan class="m" fill="{MUTED}" font-size="13">{p:.1f}%</tspan>', FG)
         for i, (name, p, col) in enumerate(langs)
     )
     return (frame(w, ACT_H, 0, oy)
-            + bold(pad, oy + 46, 26, "GitHub, last 12 months")
-            + bold(pad, oy + 116, 62, f'{a["total"]:,}') + text(pad + 2, oy + 140, 17, "contributions", MUTED)
-            + stats + terrain(days, pad, base, w - 2 * pad, 90)
+            + bold(pad, oy + 52, 24, "GitHub, last 12 months")
+            + bold(pad, oy + 122, 54, f'{a["total"]:,}') + text(pad + 2, oy + 146, 15, "contributions", MUTED)
+            + stats + terrain(days, pad, base, w - 2 * pad, 80)
             + f'<line x1="{pad}" y1="{base + 1}" x2="{w - pad}" y2="{base + 1}" stroke="{LINE}"/>{ticks}'
-            + f'<line x1="{pad}" y1="{ly - 40}" x2="{w - pad}" y2="{ly - 40}" stroke="{RULE}"/>'
-            + bold(pad, ly, 22, "Languages") + "".join(bar) + legend)
+            + f'<line x1="{pad}" y1="{ly - 46}" x2="{w - pad}" y2="{ly - 46}" stroke="{RULE}"/>'
+            + bold(pad, ly, 20, "Languages") + "".join(bar) + legend)
 
 
 def panel(a):
