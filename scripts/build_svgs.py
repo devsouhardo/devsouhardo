@@ -1,11 +1,14 @@
-"""Render the profile README's cards (hero, publications, activity) in sou-hardo.com's design language.
+"""Render the profile README in sou-hardo.com's design language, as a two-image bento.
 
-Black page, white ink, warm-grey muted text, hairline border, one violet accent,
-Helvetica for text and JetBrains Mono for small labels. A dithered wave drifts
-across the top: GitHub strips scripts from SVGs, so its frames are pre-drawn
-and cross-faded with CSS.
+Left image: a tall hero (dithered wave, mascot, handle, orgs). Right image: the
+publications tile stacked on the GitHub activity tile. Both images share one
+height, so GitHub lays them side by side like a single grid.
 
-    GH_TOKEN=... python3 scripts/build_svgs.py   # activity card needs a token; others don't
+Black page, white ink, warm-grey muted text, hairline borders, one violet accent,
+Helvetica for text and JetBrains Mono for small labels. GitHub strips scripts from
+SVGs, so every animation is CSS (the wave's frames are pre-drawn and cross-faded).
+
+    GH_TOKEN=... python3 scripts/build_svgs.py   # the right panel needs a token for live activity
 """
 
 import base64
@@ -22,12 +25,16 @@ OUT = Path(__file__).resolve().parent.parent / "assets"
 
 BG, FG, MUTED, LINE, ACCENT = "#0a0a0a", "#f5f4f8", "#8b8794", "#2a2826", "#897aff"
 WAVE_DEEP, WAVE_DRIP = "#3a2f86", "#f2a65a"
+CHIP_BG, CHIP_FG, RULE = "#131217", "#c9c6d3", "#1d1c1b"
 SANS = "'Helvetica Neue',Helvetica,Arial,sans-serif"
 MONO = "'JetBrains Mono',ui-monospace,SFMono-Regular,'SF Mono',Menlo,Consolas,monospace"
-
-W, H = 1200, 380
-CELL, ROWS, FRAMES, LOOP = 8, 21, 30, 9.0  # wave grid, frame count, seconds per loop
 BAYER = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
+
+# Layout, in SVG units. On GitHub the two images get widths in the same ratio.
+HERO_W, PANEL_W, GAP, R = 400, 788, 12, 14
+PUBS_H, ACT_H = 286, 382
+H = PUBS_H + GAP + ACT_H  # shared height of both images
+WAVE_CELL, WAVE_ROWS, FRAMES, LOOP = 8, 19, 30, 9.0
 
 ORGS = [("Ledgercross", "AI & DevOps lead"), ("Arché Intelligence Lab", "co-founder")]
 
@@ -45,70 +52,92 @@ def t(s):
     return escape(str(s), quote=True)
 
 
-def wave_frame(f):
+def px(x, y, s):
+    """One square pixel as a path segment."""
+    return f"M{x} {y}h{s}v{s}h-{s}z"
+
+
+def text(x, y, size, body, fill=FG, cls="s", extra=""):
+    return f'<text x="{x}" y="{y}" class="{cls}" font-size="{size}" fill="{fill}"{extra}>{body}</text>'
+
+
+def bold(x, y, size, body, fill=FG, extra=""):
+    return text(x, y, size, body, fill, "s", f' font-weight="700"{extra}')
+
+
+def frame(w, h, x=0, y=0):
+    return (f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="{R}" fill="{BG}"/>'
+            f'<rect x="{x + .5}" y="{y + .5}" width="{w - 1}" height="{h - 1}" rx="{R - .5}" fill="none" stroke="{LINE}"/>')
+
+
+def svg(w, h, label, style, body):
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" '
+            f'aria-label="{t(label)}"><style>.s{{font-family:{SANS}}}.m{{font-family:{MONO}}}{style}</style>{body}</svg>\n')
+
+
+# --- hero -----------------------------------------------------------------------
+
+
+def wave_frame(f, width):
     """One frame of the wave as three paths: deep fill, bright edge, warm drips."""
-    cols = W // CELL
+    cols = width // WAVE_CELL
     phase = 2 * math.pi * f / FRAMES  # whole periods per loop, so it repeats without a seam
     tiers = {"deep": [], "edge": [], "drip": []}
-    for gy in range(ROWS):
+    for gy in range(WAVE_ROWS):
         for gx in range(cols):
-            u = gx / cols
+            u = gx / 150  # same spatial frequency as the full-width wave
             height = (0.42 + 0.16 * math.sin(u * 7 + phase) + 0.10 * math.sin(u * 17 - 2 * phase + 1.3)
                       + 0.06 * math.sin(u * 31 + 3 * phase + 0.4))
             drip = max(0.0, math.sin(u * 53 + phase + math.sin(u * 9 - phase) * 2)) ** 6 * 0.35
-            depth = height + drip - gy / ROWS
+            depth = height + drip - gy / WAVE_ROWS
             grain = math.sin(gx * 12.9898 + gy * 78.233) * 43758.5453
             grain -= math.floor(grain)
             density = max(0.0, min(1.0, depth * 1.9 + 0.18 + (grain - 0.5) * 0.18))
             if density <= (BAYER[gy % 4][gx % 4] + 0.5) / 16:
                 continue
             tier = "drip" if drip > 0.05 and depth < 0.16 else ("edge" if 0.35 < density < 0.8 else "deep")
-            tiers[tier].append((gx * CELL + 1, gy * CELL + 1))
+            tiers[tier].append((gx * WAVE_CELL + 1, gy * WAVE_CELL + 1))
     paths = {}
     for tier, cells in tiers.items():
-        d, px, py = [], None, None
+        d, last_x, last_y = [], None, None
         for x, y in cells:  # relative moves along a row keep the file small
-            d.append(f"m{x - px} 0h6v6h-6z" if y == py else f"M{x} {y}h6v6h-6z")
-            px, py = x, y
+            d.append(f"m{x - last_x} 0h6v6h-6z" if y == last_y else f"M{x} {y}h6v6h-6z")
+            last_x, last_y = x, y
         paths[tier] = "".join(d)
     return paths
 
 
-def header():
+def hero():
+    w, pad = HERO_W, 32
     slot = LOOP / FRAMES
-    frames = []
-    for f in range(FRAMES):
-        p = wave_frame(f)
-        frames.append(
-            f'<g class="fr" style="animation-delay:{-slot * (FRAMES - f + 1):.3f}s">'
-            f'<path d="{p["deep"]}" fill="{WAVE_DEEP}"/><path d="{p["edge"]}" fill="{ACCENT}"/>'
-            f'<path d="{p["drip"]}" fill="{WAVE_DRIP}"/></g>'
-        )
-    style = (
-        f"<style>.s{{font-family:{SANS}}}.m{{font-family:{MONO}}}"
-        f".fr{{opacity:0;animation:fr {LOOP}s linear infinite}}"
-        f"@keyframes fr{{0%{{opacity:0}}{100 / FRAMES:.4f}%{{opacity:1}}{200 / FRAMES:.4f}%,100%{{opacity:0}}}}"
-        "@media (prefers-reduced-motion:reduce){.fr{animation:none}.fr:first-child{opacity:1}}</style>"
+    frames = "".join(
+        f'<g class="fr" style="animation-delay:{-slot * (FRAMES - f + 1):.3f}s">'
+        f'<path d="{p["deep"]}" fill="{WAVE_DEEP}"/><path d="{p["edge"]}" fill="{ACCENT}"/>'
+        f'<path d="{p["drip"]}" fill="{WAVE_DRIP}"/></g>'
+        for f, p in ((f, wave_frame(f, w)) for f in range(FRAMES))
     )
+    style = (f".fr{{opacity:0;animation:fr {LOOP}s linear infinite}}"
+             f"@keyframes fr{{0%{{opacity:0}}{100 / FRAMES:.4f}%{{opacity:1}}{200 / FRAMES:.4f}%,100%{{opacity:0}}}}"
+             "@media (prefers-reduced-motion:reduce){.fr{animation:none}.fr:first-child{opacity:1}}")
+    mascot = "data:image/gif;base64," + base64.b64encode((OUT / "mascot.gif").read_bytes()).decode()
+    cat = 236
     orgs = "".join(
-        f'<rect x="40" y="{303 + i * 30}" width="9" height="9" fill="{ACCENT}"/>'
-        f'<text x="58" y="{312 + i * 30}" class="m" font-size="15" fill="{FG}">{t(org)} '
-        f'<tspan fill="{MUTED}">· {t(role)}</tspan></text>'
+        f'<rect x="{pad}" y="{H - 82 + i * 28}" width="9" height="9" fill="{ACCENT}"/>'
+        + text(pad + 18, H - 73 + i * 28, 14, f'{t(org)} <tspan fill="{MUTED}">· {t(role)}</tspan>', FG, "m")
         for i, (org, role) in enumerate(ORGS)
     )
-    mascot = "data:image/gif;base64," + base64.b64encode((OUT / "mascot.gif").read_bytes()).decode()
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" role="img" '
-        f'aria-label="@devsouhardo (Souhardo Rahman). AI researcher and engineer, Dhaka. Ledgercross, Arché Intelligence Lab.">{style}'
-        f'<rect width="{W}" height="{H}" rx="14" fill="{BG}"/>'
-        f'<g>{"".join(frames)}</g>'
-        f'<text x="40" y="232" class="s" font-size="48" font-weight="700" fill="{FG}">@devsouhardo</text>'
-        f'<text x="40" y="270" class="s" font-size="20" fill="{MUTED}">AI researcher &amp; engineer, Dhaka</text>'
-        f"{orgs}"
-        f'<image href="{mascot}" x="920" y="120" width="240" height="240" style="image-rendering:pixelated"/>'
-        f'<rect x=".5" y=".5" width="{W - 1}" height="{H - 1}" rx="13.5" fill="none" stroke="{LINE}"/>'
-        "</svg>\n"
-    )
+    body = (f'<clipPath id="hc"><rect width="{w}" height="{H}" rx="{R}"/></clipPath>'
+            + frame(w, H)
+            + f'<g clip-path="url(#hc)">{frames}</g>'
+            + f'<image href="{mascot}" x="{(w - cat) / 2:.0f}" y="{H - 232 - cat}" width="{cat}" height="{cat}" style="image-rendering:pixelated"/>'
+            + bold(pad, H - 158, 42, "@devsouhardo")
+            + text(pad, H - 126, 18, "AI researcher &amp; engineer, Dhaka", MUTED)
+            + orgs)
+    return svg(w, H, "@devsouhardo (Souhardo Rahman). AI researcher and engineer, Dhaka. "
+               "Ledgercross, AI & DevOps lead. Arché Intelligence Lab, co-founder.", style, body)
+
+
+# --- publications tile -----------------------------------------------------------
 
 
 def in_brain(x, y):
@@ -121,7 +150,7 @@ def in_brain(x, y):
     return cer or cbl or stem, cbl and not cer, stem and not (cer or cbl)
 
 
-def brain(ox, oy, cell=5, cols=58, rows=44):
+def brain(ox, oy, cell=4, cols=58, rows=44):
     """Dithered brain: a slow ripple of light spreads back from the frontal lobe, a few neurons blink."""
     base, glow, sparks = [], [], []
     for gy in range(rows):
@@ -141,56 +170,51 @@ def brain(ox, oy, cell=5, cols=58, rows=44):
             density = (.75 - .35 * math.hypot(x + .3, y + .35)) * (.12 if groove else 1)
             if density <= (BAYER[gy % 4][gx % 4] + .5) / 16:
                 continue
-            px, py = ox + gx * cell, oy + gy * cell
-            base.append(f"M{px} {py}h{cell - 1}v{cell - 1}h-{cell - 1}z")
+            x0, y0 = ox + gx * cell, oy + gy * cell
+            base.append(px(x0, y0, cell - 1))
             if groove or stem:
                 continue
             if density > .5:
-                glow.append((px, py, math.hypot(x + .55, y + .1)))
+                glow.append((x0, y0, math.hypot(x + .55, y + .1)))
             h = math.sin(gx * 91.7 + gy * 47.3) * 9631.1
             if h - math.floor(h) < .022:
-                sparks.append((px, py, (h * 7) % 1))
+                sparks.append((x0, y0, (h * 7) % 1))
     s = cell - 1
     return (f'<path d="{"".join(base)}" fill="{WAVE_DEEP}"/>'
             + "".join(f'<rect class="gl" style="animation-delay:{d * 2.2:.2f}s" x="{x}" y="{y}" width="{s}" height="{s}" fill="{ACCENT}"/>' for x, y, d in glow)
             + "".join(f'<rect class="sp" style="animation-delay:{r * 6:.2f}s" x="{x}" y="{y}" width="{s}" height="{s}" fill="{WAVE_DRIP}"/>' for x, y, r in sparks))
 
 
-def publications():
+def publications_tile(oy):
     """Every paper as a chip, one row per year, with the brain on the right."""
-    w, pad, fs, chip_h, gap, x0, brain_w = 1200, 48, 17, 40, 10, 190, 300
-    body, y = [], 118
+    w, pad, fs, chip_h, gap, x0 = PANEL_W, 28, 13, 30, 6, 112
+    right = w - pad - 190  # chips wrap before the brain column
+    body, y = [], oy + 64
     for year, papers in PAPERS_BY_YEAR:
         out = sum(isinstance(p, str) for p in papers)
-        body.append(f'<line x1="{pad}" y1="{y}" x2="{w - pad - brain_w + 20}" y2="{y}" stroke="{LINE}"/>'
-                    f'<text x="{pad}" y="{y + 44}" class="m" font-size="24" font-weight="700" fill="{FG}">{year}</text>'
-                    f'<text x="{pad}" y="{y + 68}" class="m" font-size="14" fill="{MUTED}">{out} paper{"s" if out > 1 else ""}</text>')
-        cx, cy = x0, y + 20
+        body.append(f'<line x1="{pad}" y1="{y}" x2="{right}" y2="{y}" stroke="{RULE}"/>'
+                    + text(pad, y + 30, 19, year, FG, "m", ' font-weight="700"')
+                    + text(pad, y + 47, 11, f'{out} paper{"s" if out > 1 else ""}', MUTED, "m"))
+        cx, cy = x0, y + 12
         for p in papers:
             pending = not isinstance(p, str)
             name = " · ".join(p) if pending else p
-            cw = len(name) * fs * .6 + 32
-            if cx + cw > w - pad - brain_w:
+            cw = len(name) * fs * .6 + 22
+            if cx + cw > right:
                 cx, cy = x0, cy + chip_h + gap
-            look = (f'fill="none" stroke="{WAVE_DRIP}" stroke-dasharray="4 3"', WAVE_DRIP) if pending else (f'fill="#131217" stroke="{LINE}"', "#c9c6d3")
-            body.append(f'<g>'
-                        f'<rect x="{cx + .5}" y="{cy + .5}" width="{cw - 1:.1f}" height="{chip_h - 1}" rx="6" {look[0]}/>'
-                        f'<text x="{cx + 16}" y="{cy + 26}" class="m" font-size="{fs}" fill="{look[1]}">{t(name)}</text></g>')
+            look = (f'fill="none" stroke="{WAVE_DRIP}" stroke-dasharray="4 3"', WAVE_DRIP) if pending else (f'fill="{CHIP_BG}" stroke="{LINE}"', CHIP_FG)
+            body.append(f'<rect x="{cx + .5:.1f}" y="{cy + .5}" width="{cw - 1:.1f}" height="{chip_h - 1}" rx="5" {look[0]}/>'
+                        + text(f"{cx + 11:.1f}", cy + 20, fs, t(name), look[1], "m"))
             cx += cw + gap
-        y = max(y + 92, cy + chip_h + 24)
-    h = y + 30
-    style = (f"<style>.s{{font-family:{SANS}}}.m{{font-family:{MONO}}}"
-             ".gl{opacity:.35;animation:gl 5s ease-in-out infinite}@keyframes gl{0%,100%{opacity:.35}50%{opacity:1}}"
-             ".sp{opacity:0;animation:sp 6s ease-in-out infinite}@keyframes sp{0%,80%,100%{opacity:0}88%{opacity:1}}"
-             "@media (prefers-reduced-motion:reduce){.gl,.sp{animation:none}.gl{opacity:1}}</style>")
-    head = (f'<text x="{pad}" y="74" class="s" font-size="26" font-weight="700" fill="{FG}">Publications</text>'
-            f'<text x="{w - pad}" y="74" class="m" font-size="18" fill="{MUTED}" text-anchor="end">'
-            f'<tspan fill="{FG}" font-weight="700">{CITATIONS}</tspan> citations · h-index '
-            f'<tspan fill="{FG}" font-weight="700">{H_INDEX}</tspan></text>')
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" '
-            f'aria-label="Publications by year. {CITATIONS} citations, h-index {H_INDEX}.">{style}'
-            f'<rect width="{w}" height="{h}" rx="14" fill="{BG}"/>{head}{"".join(body)}{brain(w - pad - 290, 172)}'
-            f'<rect x=".5" y=".5" width="{w - 1}" height="{h - 1}" rx="13.5" fill="none" stroke="{LINE}"/></svg>\n')
+        y = max(y + 60, cy + chip_h + 12)
+    head = (bold(pad, oy + 42, 20, "Publications")
+            + text(w - pad, oy + 42, 14, f'<tspan fill="{FG}" font-weight="700">{CITATIONS}</tspan> citations · h-index '
+                   f'<tspan fill="{FG}" font-weight="700">{H_INDEX}</tspan>', MUTED, "m", ' text-anchor="end"'))
+    assert y + 12 <= oy + PUBS_H, f"publications overflow: {y + 12 - oy} > {PUBS_H}"
+    return frame(w, PUBS_H, 0, oy) + head + "".join(body) + brain(w - pad - 174, oy + 80, cell=3)
+
+
+# --- activity tile --------------------------------------------------------------
 
 
 def gql(query):
@@ -231,86 +255,83 @@ def activity_data():
     }
 
 
-def activity(a):
-    """Contributions as a dithered terrain (one column per week, smoothed), stats on top, languages below."""
-    w, pad, base, max_h, cell = 1200, 48, 360, 150, 6
-    days = a["days"]
+def terrain(days, x, base, width, max_h, cell=5):
+    """Contributions as a dithered landscape: one column per week, smoothed, busiest crest in orange."""
     weeks = [sum(d["contributionCount"] for d in days[i:i + 7]) for i in range(0, len(days), 7)]
-    peak = max(weeks) or 1
-    cols = (w - 2 * pad) // cell
+    peak, cols = max(weeks) or 1, int(width // cell)
     deep, edge, crest = [], [], []
     for gx in range(cols):
         wi = gx / (cols - 1) * (len(weeks) - 1)
         i, f = int(wi), wi - int(wi)
         v = (weeks[i] * (1 - f) + weeks[min(i + 1, len(weeks) - 1)] * f) / peak
-        h = max(.03, v ** .55) * max_h
-        gy = 0
+        h, gy = max(.04, v ** .55) * max_h, 0
         while gy * cell <= h:
             top = gy * cell > h - cell * 2
-            density = .25 + .75 * (gy * cell / h)
-            if top or density > (BAYER[gy % 4][gx % 4] + .5) / 16:
-                (crest if top and v > .85 else edge if top else deep).append(
-                    f"M{pad + gx * cell} {base - gy * cell - cell + 1}h{cell - 1}v{cell - 1}h-{cell - 1}z")
+            if top or .25 + .75 * (gy * cell / h) > (BAYER[gy % 4][gx % 4] + .5) / 16:
+                (crest if top and v > .85 else edge if top else deep).append(px(x + gx * cell, base - gy * cell - cell + 1, cell - 1))
             gy += 1
-    terrain = (f'<g class="rise"><path d="{"".join(deep)}" fill="{WAVE_DEEP}"/>'
-               f'<path d="{"".join(edge)}" fill="{ACCENT}"/><path d="{"".join(crest)}" fill="{WAVE_DRIP}"/></g>')
+    return (f'<g class="rise"><path d="{"".join(deep)}" fill="{WAVE_DEEP}"/>'
+            f'<path d="{"".join(edge)}" fill="{ACCENT}"/><path d="{"".join(crest)}" fill="{WAVE_DRIP}"/></g>')
 
-    first = datetime.strptime(days[0]["date"], "%Y-%m-%d")
-    ticks = ""
-    for k in range(5):
-        m = (first.month - 1 + k * 3) % 12
-        x = pad + (w - 2 * pad) * k / 4
-        anchor = ' text-anchor="end"' if k == 4 else ""
-        ticks += f'<text x="{x:.0f}" y="{base + 26}" class="m" font-size="12" fill="{MUTED}"{anchor}>{datetime(2000, m + 1, 1):%b}</text>'
 
+def activity_tile(a, oy):
+    w, pad = PANEL_W, 28
+    days, langs = a["days"], a["langs"]
     stats = "".join(
-        f'<text x="{470 + i * 230}" y="140" class="s" font-size="36" font-weight="700" fill="{FG}">{n:,}</text>'
-        f'<text x="{470 + i * 230}" y="170" class="s" font-size="16" fill="{MUTED}">{label}</text>'
+        bold(280 + i * 168, oy + 96, 28, f"{n:,}") + text(280 + i * 168, oy + 118, 13, label, MUTED)
         for i, (n, label) in enumerate([(a["commits"], "commits"), (a["prs"], "pull requests"), (a["issues"], "issues")])
     )
-
-    ly, bw, lc = base + 60, w - 2 * pad, 6
-    langs = a["langs"]
+    base = oy + 236
+    first = datetime.strptime(days[0]["date"], "%Y-%m-%d")
+    ticks = "".join(
+        text(f"{pad + (w - 2 * pad) * k / 4:.0f}", base + 18, 11, f"{datetime(2000, (first.month - 1 + k * 3) % 12 + 1, 1):%b}",
+             MUTED, "m", ' text-anchor="end"' if k == 4 else "")
+        for k in range(5)
+    )
+    ly = base + 56  # languages row: heading and bar share a line
+    bar_x, bar_w, lc = pad + 112, w - 2 * pad - 112, 5
     share = sum(p for _, p, _ in langs) or 1
-    bar, lx, cum = [], pad, 0
+    bar, lx, cum = [], bar_x, 0
     for i, (_, p, col) in enumerate(langs):
         cum += p
-        end = pad + bw * cum / share
-        n = max(2, int((end - lx - (6 if i < len(langs) - 1 else 0)) // lc))
-        bar.append(f'<path d="{"".join(f"M{lx + x * lc} {ly + 32 + y * lc}h{lc - 1}v{lc - 1}h-{lc - 1}z" for x in range(n) for y in range(4))}" fill="{col}"/>')
-        lx += n * lc + 6
-    legend = ""
-    for i, (name, p, col) in enumerate(langs):
-        cw = bw / 4
-        cx, cy = pad + (i % 4) * cw, ly + 96 + (i // 4) * 40
-        legend += (f'<rect x="{cx:.0f}" y="{cy - 13}" width="13" height="13" rx="2" fill="{col}"/>'
-                   f'<text x="{cx + 24:.0f}" y="{cy}" class="s" font-size="18" font-weight="700" fill="{FG}">{t(name)}</text>'
-                   f'<text x="{cx + cw - 28:.0f}" y="{cy}" class="m" font-size="15" fill="#c9c6d3" text-anchor="end">{p:.1f}%</text>'
-                   f'<line x1="{cx:.0f}" y1="{cy + 14}" x2="{cx + cw - 28:.0f}" y2="{cy + 14}" stroke="#1d1c1b"/>')
-    h = ly + 96 + ((len(langs) + 3) // 4) * 40 + 20
+        last = i == len(langs) - 1
+        n = int((bar_x + bar_w - lx + 1) // lc) if last else max(2, int((bar_x + bar_w * cum / share - lx - 5) // lc))
+        bar.append(f'<path d="{"".join(px(lx + k * lc, ly - 14 + r * lc, lc - 1) for k in range(n) for r in range(3))}" fill="{col}"/>')
+        lx += n * lc + 5
+    cw = (w - 2 * pad) / 4
+    legend = "".join(
+        f'<rect x="{pad + (i % 4) * cw:.0f}" y="{ly + 22 + (i // 4) * 30}" width="10" height="10" rx="2" fill="{col}"/>'
+        + bold(f"{pad + (i % 4) * cw + 17:.0f}", ly + 32 + (i // 4) * 30, 13, t(name))
+        + text(f"{pad + (i % 4) * cw + cw - 14:.0f}", ly + 32 + (i // 4) * 30, 12, f"{p:.1f}%", CHIP_FG, "m", ' text-anchor="end"')
+        for i, (name, p, col) in enumerate(langs)
+    )
+    return (frame(w, ACT_H, 0, oy)
+            + bold(pad, oy + 42, 20, "GitHub, last 12 months")
+            + bold(pad, oy + 98, 50, f'{a["total"]:,}') + text(pad + 2, oy + 120, 13, "contributions", MUTED)
+            + stats + terrain(days, pad, base, w - 2 * pad, 82)
+            + f'<line x1="{pad}" y1="{base + 1}" x2="{w - pad}" y2="{base + 1}" stroke="{LINE}"/>{ticks}'
+            + f'<line x1="{pad}" y1="{ly - 30}" x2="{w - pad}" y2="{ly - 30}" stroke="{RULE}"/>'
+            + bold(pad, ly, 16, "Languages") + "".join(bar) + legend)
 
-    style = (f"<style>.s{{font-family:{SANS}}}.m{{font-family:{MONO}}}"
+
+def panel(a):
+    style = (".gl{opacity:.35;animation:gl 5s ease-in-out infinite}@keyframes gl{0%,100%{opacity:.35}50%{opacity:1}}"
+             ".sp{opacity:0;animation:sp 6s ease-in-out infinite}@keyframes sp{0%,80%,100%{opacity:0}88%{opacity:1}}"
              ".rise{transform-box:fill-box;transform-origin:bottom;animation:rise 1.4s cubic-bezier(.22,1,.36,1) both}"
              "@keyframes rise{from{transform:scaleY(0)}to{transform:none}}"
-             "@media (prefers-reduced-motion:reduce){.rise{animation:none}}</style>")
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}" role="img" '
-        f'aria-label="GitHub, last 12 months: {a["total"]:,} contributions, {a["commits"]:,} commits, {a["prs"]:,} pull requests, '
-        f'{a["issues"]:,} issues. Languages: {t(", ".join(f"{n} {p:.1f}%" for n, p, _ in langs))}.">{style}'
-        f'<rect width="{w}" height="{h}" rx="14" fill="{BG}"/>'
-        f'<text x="{pad}" y="68" class="s" font-size="22" font-weight="700" fill="{FG}">GitHub, last 12 months</text>'
-        f'<text x="{pad}" y="140" class="s" font-size="64" font-weight="700" fill="{FG}">{a["total"]:,}</text>'
-        f'<text x="{pad}" y="172" class="s" font-size="16" fill="{MUTED}">contributions</text>{stats}{terrain}'
-        f'<line x1="{pad}" y1="{base + 1}" x2="{w - pad}" y2="{base + 1}" stroke="{LINE}"/>{ticks}'
-        f'<line x1="{pad}" y1="{ly - 20}" x2="{w - pad}" y2="{ly - 20}" stroke="{LINE}"/>'
-        f'<text x="{pad}" y="{ly + 14}" class="s" font-size="18" font-weight="700" fill="{FG}">Languages</text>'
-        f'{"".join(bar)}{legend}'
-        f'<rect x=".5" y=".5" width="{w - 1}" height="{h - 1}" rx="13.5" fill="none" stroke="{LINE}"/></svg>\n'
-    )
+             "@media (prefers-reduced-motion:reduce){.gl,.sp,.rise{animation:none}.gl{opacity:1}}")
+    label = (f"Publications by year, {CITATIONS} citations, h-index {H_INDEX}: "
+             + "; ".join(f"{y}: " + ", ".join(" ".join(p) if isinstance(p, tuple) else p for p in ps) for y, ps in PAPERS_BY_YEAR)
+             + f'. GitHub, last 12 months: {a["total"]:,} contributions, {a["commits"]:,} commits, {a["prs"]:,} pull requests, '
+             f'{a["issues"]:,} issues. Languages: ' + ", ".join(f"{n} {p:.1f}%" for n, p, _ in a["langs"]) + ".")
+    return svg(PANEL_W, H, label, style, publications_tile(0) + activity_tile(a, PUBS_H + GAP))
+
+
+# --- build ----------------------------------------------------------------------
 
 
 def bust_cache():
-    """Version the image link so GitHub's image cache fetches the new card."""
+    """Version the image links so GitHub's image cache fetches the new cards."""
     readme = OUT.parent / "README.md"
     v = datetime.now(timezone.utc).strftime("%Y%m%d%H%M")
     readme.write_text(re.sub(r"(assets/[\w-]+\.svg)(\?v=\w+)?", rf"\1?v={v}", readme.read_text()))
@@ -318,13 +339,13 @@ def bust_cache():
 
 def main():
     OUT.mkdir(exist_ok=True)
-    changed = []
-    cards = {"header.svg": header(), "publications.svg": publications()}
+    cards = {"hero.svg": hero()}
     a = activity_data()
     if a:
-        cards["activity.svg"] = activity(a)
+        cards["panel.svg"] = panel(a)
     else:
-        print("no GH_TOKEN: keeping the existing activity.svg")
+        print("no GH_TOKEN: keeping the existing panel.svg")
+    changed = []
     for name, content in cards.items():
         path = OUT / name
         if not path.exists() or path.read_text() != content:
