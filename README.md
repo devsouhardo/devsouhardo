@@ -5,7 +5,7 @@
 ### Products
 
 - **[Wiqlo](https://wiqlo.com)** — Paid videos and digital goods for Bangladeshi creators
-- **[Brainiac](https://brainiac.sou-hardo.com)** — Your application record, checked against its sources
+- **[Kipi](https://keepkipi.com)** — Your application record, checked against its sources
 - **[WifiRank](https://wifirank.site)** — Crowdsourced internet speed rankings for Bangladesh
 
 ### Built at Ledgercross
