@@ -7,6 +7,7 @@
 - **[Wiqlo](https://wiqlo.com)** — Paid videos and digital goods for Bangladeshi creators
 - **[Kipi](https://keepkipi.com)** — Your application record, checked against its sources
 - **[WifiRank](https://wifirank.site)** — Crowdsourced internet speed rankings for Bangladesh
+- **[FrithX](https://frithx.com)** — Privacy and compliance platform, backed by ElevenLabs and PostHog startup grants
 
 ### Built at Ledgercross
 
